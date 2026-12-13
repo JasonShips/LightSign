@@ -245,8 +245,15 @@ struct Workspace: View {
             }.frame(height: 28)
         } else {
             if model.savedCertificate == nil {
-                SecureField("P12 密码（无密码可留空）", text: $model.password)
-                    .textFieldStyle(.roundedBorder).controlSize(.large)
+                HStack {
+                    SecureField("P12 密码（无密码可留空）", text: $model.password)
+                        .textFieldStyle(.roundedBorder).controlSize(.large)
+                    if !model.password.isEmpty {
+                        Button("清空密码", systemImage: "xmark.circle.fill") { model.password = "" }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("清空本次输入的密码")
+                    }
+                }
             }
             HStack(spacing: 12) {
                 if model.savedCertificate != nil {
@@ -256,7 +263,7 @@ struct Workspace: View {
                         model.rememberCertificate()
                     }
                     .disabled(model.p12 == nil || model.profile == nil || model.reading)
-                    .help("校验后将文件位置和密码保存到本机钥匙串，下次启动自动恢复。")
+                    .help("本次使用同一证书无需重复输入。点此保存到本机钥匙串，下次启动自动恢复。")
                 }
                 Spacer(minLength: 0)
                 if model.hasStoredCertificate {

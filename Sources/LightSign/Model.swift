@@ -14,7 +14,11 @@ final class Model {
         if useOriginal { return sourceID }
         return fileBundle.isEmpty ? sourceID : fileBundle
     }
-    var p12: URL?
+    var p12: URL? {
+        didSet {
+            if oldValue != p12 { password = "" }
+        }
+    }
     var profileFile: URL?
     var profile: Profile?
     var password = ""
@@ -189,11 +193,10 @@ final class Model {
             let file = stem.appendingPathExtension("mobileprovision")
             if url.pathExtension.lowercased() == "p12" {
                 p12 = url
-                password = ""
                 if FileManager.default.fileExists(atPath: file.path) { loadProfile(file) }
                 else if reading, let profileFile { loadProfile(profileFile) }
             } else {
-                if FileManager.default.fileExists(atPath: key.path) && key != p12 { p12 = key; password = "" }
+                if FileManager.default.fileExists(atPath: key.path) && key != p12 { p12 = key }
                 loadProfile(url)
             }
         default: failure = "请选择 .ipa、.p12 或 .mobileprovision 文件。"
@@ -219,8 +222,11 @@ final class Model {
         }
     }
 
-    func sign() {
-        guard ready, let ipa else { return }
+    @discardableResult
+    func sign(using run: @escaping @Sendable (Job, (String) -> Void) throws -> URL = {
+        try $0.sign(progress: $1)
+    }) -> Task<Void, Never>? {
+        guard ready, let ipa else { return nil }
         let credentials: Credentials
         if apple {
             credentials = .apple(team, deviceID)
@@ -228,18 +234,17 @@ final class Model {
             credentials = .saved(savedCertificate)
         } else if let p12, let profileFile {
             credentials = .files(p12, password, profileFile)
-        } else { return }
+        } else { return nil }
         let job = Job(input: ipa, output: output, bundle: targetID,
                       basic: basic, removeExtras: removeExtras, credentials: credentials,
                       device: deviceID.isEmpty ? nil : deviceID, preserveOriginal: useOriginal)
         busy = true
-        password = ""
         logs = []
         failure = nil
         result = nil
-        Task.detached {
+        return Task.detached {
             do {
-                let target = try job.sign { line in
+                let target = try run(job) { line in
                     DispatchQueue.main.async { self.logs.append(line) }
                 }
                 await MainActor.run {

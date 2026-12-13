@@ -7,6 +7,6 @@ let package = Package(
         .target(name: "SafeZip", linkerSettings: [.linkedLibrary("archive")]),
         .target(name: "SignCore", dependencies: ["SafeZip"]),
         .executableTarget(name: "LightSign", dependencies: ["SignCore"]),
-        .testTarget(name: "SignCoreTests", dependencies: ["SignCore"])
+        .testTarget(name: "SignCoreTests", dependencies: ["SignCore", "LightSign"])
     ]
 )

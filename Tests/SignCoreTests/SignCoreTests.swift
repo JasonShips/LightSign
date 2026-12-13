@@ -140,7 +140,7 @@ final class SignCoreTests: XCTestCase {
         return (name, der)
     }
 
-    private func createSavedPair() throws -> (URL, URL) {
+    func createSavedPair() throws -> (URL, URL) {
         let (_, der) = try createSigningFixture()
         let profile: Plist = [
             "TeamIdentifier": [team], "ExpirationDate": Date().addingTimeInterval(3600),
