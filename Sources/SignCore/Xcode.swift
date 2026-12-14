@@ -4,6 +4,19 @@ import Security
 public struct Device: Identifiable, Hashable {
     public let name: String
     public let id: String
+
+    func installArguments(for app: URL) throws -> [String] {
+        guard matches(id, "[A-Fa-f0-9]{8}-[A-Fa-f0-9]{16}|[A-Fa-f0-9]{40}"),
+              app.isFileURL, app.pathExtension == "app" else {
+            throw Failure("请刷新设备并选择有效的 iPhone 或 iPad。")
+        }
+        return ["devicectl", "device", "install", "app", "--device", id, "--timeout", "180", app.path]
+    }
+
+    public func install(_ app: URL) throws {
+        try run("/usr/bin/xcrun", installArguments(for: app))
+    }
+
     public static func connected() throws -> [Device] {
         let bytes = try run("/usr/bin/xcrun", ["xcdevice", "list", "--timeout", "3"]).out
         let rows = try JSONSerialization.jsonObject(with: bytes) as? [Plist] ?? []

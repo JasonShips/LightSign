@@ -74,7 +74,17 @@ extension SignCoreTests {
             for _ in 0..<150 where model.sourceID.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertEqual(model.sourceID, bundle)
             // The self-signed fixture is isolated from the user's trusted identities.
-            let task = try XCTUnwrap(model.sign { job, _ in
+            if version == "2" {
+                let phone = Device(name: "Test", id: "abc")
+                model.devices = [phone]
+                model.deviceID = phone.id
+                model.autoInstall = true
+            }
+            let task = try XCTUnwrap(model.sign(install: { device, signed in
+                XCTAssertEqual(version, "2")
+                XCTAssertEqual(device.id, "abc")
+                try SignCore.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", signed.path])
+            }, using: { job, _, afterExport in
                 guard case let .files(p12, passphrase, profileURL) = job.credentials else {
                     throw Failure("Expected the manual certificate selection")
                 }
@@ -86,9 +96,12 @@ extension SignCoreTests {
                 try withImportedIdentity(Data(contentsOf: p12), password: passphrase, profile: profile, dir: work) {
                     try signBundle(app, dir: work, entitlements: rights, identity: $0)
                 }
-                return try exportIPA(from: work, input: job.input, destination: job.output)
-            })
+                let target = try exportIPA(from: work, input: job.input, destination: job.output)
+                afterExport(app)
+                return target
+            }))
             await task.value
+            XCTAssertEqual(model.installation, version == "2" ? .installed("Test") : .idle)
             let output = try XCTUnwrap(model.result, model.failure ?? "No signed IPA")
             let check = try temporaryDirectory()
             defer { try? fm.removeItem(at: check) }

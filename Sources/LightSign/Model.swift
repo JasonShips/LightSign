@@ -37,7 +37,22 @@ final class Model {
     var output = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
     var apple = false
     var team = ""
-    var deviceID = ""
+    var deviceID = "" {
+        didSet {
+            if oldValue != deviceID { autoInstall = false }
+        }
+    }
+    var selectedDevice: Device? { devices.first { $0.id == deviceID } }
+    var autoInstall = false
+    enum Installation: Equatable {
+        case idle, installing(String), installed(String), failed(String, String)
+    }
+    private(set) var installation: Installation = .idle
+    var actionTitle: String {
+        if case .installing = installation { return "正在安装" }
+        if busy { return "正在签名" }
+        return autoInstall ? "签名并安装" : "开始签名"
+    }
     var teams = [String]()
     var devices = [Device]()
     var reading = false
@@ -50,11 +65,14 @@ final class Model {
     var busy = false
     var logs = [String]()
     var failure: String?
-    var result: URL?
+    var result: URL? {
+        didSet { if result == nil { installation = .idle } }
+    }
     var authorize = false
 
     var ready: Bool {
         if ipa == nil || sourceID.isEmpty || busy { return false }
+        if autoInstall && (scanning || selectedDevice == nil) { return false }
         if apple { return !deviceID.isEmpty && !appleBundle.isEmpty && team.count == 10 }
         guard let profile, keychainOperation == nil else { return false }
         return p12 != nil && profile.expires > Date() && (deviceID.isEmpty || profile.covers(deviceID))
@@ -134,7 +152,7 @@ final class Model {
     }
 
     func refresh() {
-        guard !scanning else { return }
+        guard !scanning, !busy else { return }
         scanning = true
         deviceError = ""
         Task {
@@ -222,11 +240,13 @@ final class Model {
         }
     }
 
+    typealias Signer = @Sendable (Job, (String) -> Void, (URL) -> Void) throws -> URL
+
     @discardableResult
-    func sign(using run: @escaping @Sendable (Job, (String) -> Void) throws -> URL = {
-        try $0.sign(progress: $1)
-    }) -> Task<Void, Never>? {
+    func sign(install: @escaping @Sendable (Device, URL) throws -> Void = { try $0.install($1) },
+              using run: @escaping Signer = { try $0.sign(progress: $1, afterExport: $2) }) -> Task<Void, Never>? {
         guard ready, let ipa else { return nil }
+        let destination = autoInstall ? selectedDevice : nil
         let credentials: Credentials
         if apple {
             credentials = .apple(team, deviceID)
@@ -244,12 +264,25 @@ final class Model {
         result = nil
         return Task.detached {
             do {
-                let target = try run(job) { line in
+                var outcome = Installation.idle
+                let target = try run(job, { line in
                     DispatchQueue.main.async { self.logs.append(line) }
-                }
+                }, { app in
+                    guard let destination else { return }
+                    let name = destination.name
+                    DispatchQueue.main.async { self.installation = .installing(name) }
+                    do {
+                        try install(destination, app)
+                        outcome = .installed(name)
+                    } catch {
+                        outcome = .failed(name, error.localizedDescription)
+                    }
+                })
+                let completed = outcome
                 await MainActor.run {
                     self.busy = false
                     self.result = target
+                    self.installation = completed
                 }
             } catch {
                 await MainActor.run {

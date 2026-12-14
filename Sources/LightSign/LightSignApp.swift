@@ -1,14 +1,29 @@
 import SwiftUI
 import SignCore
 
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var reopen: (() -> Void)?
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
+        if !visible { reopen?() }
+        return true
+    }
+}
+
 @main
 struct LightSignApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.openWindow) private var openWindow
     @State private var model = Model()
     var body: some Scene {
         Window("轻签", id: "sign") {
             Workspace(model: model)
                 .frame(minWidth: 890, minHeight: 655)
                 .onAppear {
+                    delegate.reopen = { [openWindow] in openWindow(id: "sign") }
                     model.restoreOnLaunch()
                     model.refresh()
                     NSApp.activate(ignoringOtherApps: true)
@@ -123,7 +138,7 @@ struct Workspace: View {
                 Button {
                     if model.apple { model.authorize = true } else { model.sign() }
                 } label: {
-                    Label(model.busy ? "正在签名" : "开始签名", systemImage: "pencil.and.scribble")
+                    Label(model.actionTitle, systemImage: model.autoInstall ? "iphone" : "pencil.and.scribble")
                         .fontWeight(.semibold).frame(width: 128, height: 23)
                 }.controlSize(.large).buttonStyle(.borderedProminent).disabled(!model.ready)
             }.padding(.horizontal, 30).frame(height: 78)
@@ -131,7 +146,7 @@ struct Workspace: View {
         .disabled(model.busy)
         .alert("通过 Xcode 申请开发签名？", isPresented: $model.authorize) {
             Button("取消", role: .cancel) {}
-            Button("继续签名") { model.sign() }
+            Button(model.autoInstall ? "继续签名并安装" : "继续签名") { model.sign() }
         } message: {
             Text("Xcode 会访问 Apple 开发者服务，可能在团队 \(model.team) 中注册所选设备、创建 App ID（\(model.appleBundle)）、证书及描述文件，并占用相应配额。")
         }
@@ -210,11 +225,28 @@ struct Workspace: View {
                 ScrollView { Text(failure).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 106)
             }
         } else if let target = model.result {
-            HStack {
-                Label("验签通过，已保存 \(target.lastPathComponent)", systemImage: "checkmark.circle.fill").foregroundStyle(.green).lineLimit(2)
-                Spacer()
-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Label("已保存 \(target.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green).lineLimit(2).truncationMode(.middle)
+                    Spacer()
+                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+                }
+                switch model.installation {
+                case .installed(let name):
+                    Label("已安装到 \(name)", systemImage: "iphone").foregroundStyle(.green)
+                case .failed(let name, let reason):
+                    Label("未能安装到 \(name)，已保留签名文件", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    ScrollView {
+                        Text("请检查设备连接、解锁状态、开发者模式和签名授权。\n" + reason)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: 90)
+                default: EmptyView()
+                }
             }
+        } else if case .installing(let name) = model.installation {
+            HStack { ProgressView().controlSize(.small); Text("IPA 已保存，正在安装到 \(name)…") }
         } else if model.busy {
             HStack { ProgressView().controlSize(.small); Text(model.logs.last ?? "正在准备") }
         } else {
@@ -328,6 +360,12 @@ struct Workspace: View {
                 Text(model.apple ? "请选择已连接设备" : "只导出，不核对设备").tag("")
                 ForEach(model.devices) { dev in Text("\(dev.name)  ·  …\(dev.id.suffix(6))").tag(dev.id) }
             }.labelsHidden().frame(maxWidth:.infinity).controlSize(.large)
+            Toggle("签名后自动安装", isOn: $model.autoInstall)
+                .disabled(model.selectedDevice == nil || model.scanning)
+                .help("先保存 IPA，再安装到当前设备。更换设备后需重新勾选。")
+            if model.selectedDevice == nil && !model.apple && model.deviceError.isEmpty {
+                Text("选择已连接的 iPhone 或 iPad 后可开启自动安装。").font(.caption).foregroundStyle(.secondary)
+            }
             if !model.apple, let p = model.profile, !model.deviceID.isEmpty {
                 let ok = p.covers(model.deviceID)
                 Label(ok ? "描述文件包含此设备" : "此设备未被授权，请换用匹配的描述文件", systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")

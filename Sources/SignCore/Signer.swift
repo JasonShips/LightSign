@@ -49,7 +49,8 @@ public struct Job {
         self.device = device
     }
 
-    public func sign(progress: (String) -> Void) throws -> URL {
+    // The verified .app is valid only during this callback, before workspace cleanup.
+    public func sign(progress: (String) -> Void, afterExport: (URL) -> Void = { _ in }) throws -> URL {
         let dir = try temporaryDirectory()
         defer { try? fm.removeItem(at: dir) }
         progress("正在解压并检查应用")
@@ -101,7 +102,9 @@ public struct Job {
             try finish(profile, identity, ids)
         }
         progress("正在打包并检查 IPA")
-        return try exportIPA(from: dir, input: input, destination: output)
+        let target = try exportIPA(from: dir, input: input, destination: output)
+        afterExport(app)
+        return target
     }
 }
 
