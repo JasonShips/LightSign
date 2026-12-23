@@ -32,18 +32,18 @@ public struct Job {
     let output: URL
     let bundle: String
     let basic: Bool
-    let removeExtras: Bool
+    let extensions: ExtensionOptions
     let preserveOriginal: Bool
     let credentials: Credentials
     let device: String?
 
-    public init(input: URL, output: URL, bundle: String, basic: Bool, removeExtras: Bool,
+    public init(input: URL, output: URL, bundle: String, basic: Bool, extensions: ExtensionOptions = ExtensionOptions(),
                 credentials: Credentials, device: String?, preserveOriginal: Bool = false) {
         self.input = input
         self.output = output
         self.bundle = bundle
         self.basic = basic
-        self.removeExtras = removeExtras
+        self.extensions = extensions
         self.preserveOriginal = preserveOriginal
         self.credentials = credentials
         self.device = device
@@ -59,25 +59,20 @@ public struct Job {
         let oldID = info["CFBundleIdentifier"] as! String
         let requested = bundle.isEmpty ? oldID : bundle
         guard validBundle(requested) else { throw Failure("无效的 Bundle ID。") }
-        let extras = ["PlugIns", "Watch", "AppClips", "Extensions"].map { app.appendingPathComponent($0) }
-        for extra in extras where fm.fileExists(atPath: extra.path) {
-            guard removeExtras else {
-                throw Failure("检测到 \(extra.lastPathComponent)，内嵌应用需单独的描述文件。若不需要这些功能，请勾选「移除扩展及附属应用」。")
-            }
-            try fm.removeItem(at: extra)
-        }
         try checkBinary(app)
         let original = basic ? [:] : try readEntitlements(app)
 
         func finish(_ profile: Profile, _ identity: Identity, _ ids: SigningIDs) throws {
             let entitlements = try profile.entitlements(for: ids.entitlementBundle, original: original, basic: basic)
+            let signed = try signExtensions(in: app, dir: dir, oldID: oldID, newID: ids.bundle,
+                                            main: profile, identity: identity, progress: progress)
             progress("正在签名动态库和主应用")
             if ids.bundle != oldID {
                 info["CFBundleIdentifier"] = ids.bundle
                 try writePlist(info, to: app.appendingPathComponent("Info.plist"))
             }
             try profile.data.write(to: app.appendingPathComponent("embedded.mobileprovision"), options: .atomic)
-            try signBundle(app, dir: dir, entitlements: entitlements, identity: identity)
+            try signBundle(app, dir: dir, entitlements: entitlements, identity: identity, signedExtensions: signed)
         }
 
         func signFiles(_ files: SigningFiles) throws {
@@ -146,7 +141,8 @@ func signingCertificate(of app: URL) throws -> Data {
     return try Data(contentsOf: dir.appendingPathComponent("cert0"))
 }
 
-func signBundle(_ app: URL, dir: URL, entitlements: Plist, identity: Identity) throws {
+func signBundle(_ app: URL, dir: URL, entitlements: Plist, identity: Identity,
+                signedExtensions: Set<String> = []) throws {
     let file = dir.appendingPathComponent("rights.plist")
     try writePlist(entitlements, to: file)
     var arguments = ["--force", "--sign", identity.hash, "--timestamp=none"]
@@ -158,6 +154,10 @@ func signBundle(_ app: URL, dir: URL, entitlements: Plist, identity: Identity) t
     }) else { throw Failure("无法读取应用目录。") }
     var nested: [URL] = []
     for case let url as URL in walk {
+        if signedExtensions.contains(url.standardizedFileURL.path) {
+            walk.skipDescendants()
+            continue
+        }
         switch url.pathExtension.lowercased() {
         case "appex", "app", "xpc": throw Failure("暂不支持独立嵌套包 \(url.lastPathComponent)。")
         case "framework", "dylib": nested.append(url)

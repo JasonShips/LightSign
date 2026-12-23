@@ -93,11 +93,12 @@ struct Workspace: View {
                         Text("IPA 签名").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                         Spacer()
                         if model.ipa != nil {
-                            Button("移除文件", systemImage: "trash") { model.ipa = nil; model.sourceID = ""; model.logs = []; model.failure = nil; model.result = nil }
+                            Button("移除文件", systemImage: "trash") { model.clearIPA() }
                                 .buttonStyle(.borderless)
                         }
                     }
                     dropZone
+                    if !model.components.isEmpty { extensionSummary }
                     status
                 }
                 .padding(.horizontal, 30).padding(.top, 20).padding(.bottom, 22)
@@ -117,8 +118,7 @@ struct Workspace: View {
                         Divider()
                         VStack(alignment: .leading, spacing: 9) {
                             Toggle("仅保留基础权限", isOn: $model.basic)
-                            Toggle("移除扩展及附属应用", isOn: $model.removeExtras)
-                            if model.basic || model.removeExtras {
+                            if model.basic {
                                 Text("可能影响推送、共享数据或小组件等功能。").font(.caption).foregroundStyle(.orange)
                             }
                         }
@@ -144,6 +144,9 @@ struct Workspace: View {
             }.padding(.horizontal, 30).frame(height: 78)
         }
         .disabled(model.busy)
+        .sheet(isPresented: $model.showExtensions) {
+            ExtensionManager(model: model)
+        }
         .alert("通过 Xcode 申请开发签名？", isPresented: $model.authorize) {
             Button("取消", role: .cancel) {}
             Button(model.autoInstall ? "继续签名并安装" : "继续签名") { model.sign() }
@@ -155,6 +158,28 @@ struct Workspace: View {
             for url in urls { model.accept(url) }
             return !urls.isEmpty
         } isTargeted: { targeting = $0 }
+    }
+
+    var extensionSummary: some View {
+        Button { model.showExtensions = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(.blue).font(.title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("扩展及附属应用 · \(model.components.count) 项").fontWeight(.medium)
+                    if model.unresolved > 0 {
+                        Text("上次有 \(model.unresolved) 项签名失败，点此处理").foregroundStyle(.orange)
+                    } else if !model.removed.isEmpty {
+                        Text(model.result == nil ? "本次将移除 \(model.removed.count) 项" : "已移除 \(model.removed.count) 项，查看详情").foregroundStyle(.orange)
+                    } else {
+                        Text(model.result == nil ? "签名时自动匹配描述文件" : "已签名，查看匹配结果").foregroundStyle(.secondary)
+                    }
+                }.font(.callout)
+                Spacer()
+                Text("管理").foregroundStyle(.blue)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.padding(12).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     var bundleFields: some View {

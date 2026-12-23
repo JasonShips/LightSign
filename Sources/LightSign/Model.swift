@@ -61,7 +61,27 @@ final class Model {
     var appleBundle = ""
     var fileBundle = ""
     var basic = false
-    var removeExtras = false
+    private(set) var components: [ExtensionItem] = []
+    var removed = Set<ExtensionItem.ID>()
+    var extraProfiles = [URL]()
+    var showExtensions = false
+    private var ipaSelection = UUID()
+    var unresolved: Int {
+        components.filter { $0.problem != nil && !removed.contains($0.id) }.count
+    }
+
+    func clearIPA() {
+        ipaSelection = UUID()
+        ipa = nil
+        sourceID = ""
+        components = []
+        removed = []
+        extraProfiles = []
+        showExtensions = false
+        result = nil
+        failure = nil
+        logs = []
+    }
     var busy = false
     var logs = [String]()
     var failure: String?
@@ -190,14 +210,19 @@ final class Model {
         logs.removeAll()
         switch url.pathExtension.lowercased() {
         case "ipa":
+            clearIPA()
+            let selection = ipaSelection
             ipa = url
-            sourceID = ""
             keepOriginal = true
             if !fixedProfile { fileBundle = "" }
             Task {
-                let read = await Task.detached { Result { try originalBundleID(in: url) } }.value
-                guard ipa == url else { return }
-                do { sourceID = try read.get() } catch { failure = error.localizedDescription }
+                let read = await Task.detached { Result { try inspectIPA(url) } }.value
+                guard selection == ipaSelection else { return }
+                do {
+                    let summary = try read.get()
+                    components = summary.items
+                    sourceID = summary.bundle
+                } catch { failure = error.localizedDescription }
             }
         case "p12", "mobileprovision":
             guard canPickCertificate else { return }
@@ -255,8 +280,11 @@ final class Model {
         } else if let p12, let profileFile {
             credentials = .files(p12, password, profileFile)
         } else { return nil }
+        let options = ExtensionOptions(profiles: extraProfiles, removed: removed) { items in
+            DispatchQueue.main.async { self.components = items }
+        }
         let job = Job(input: ipa, output: output, bundle: targetID,
-                      basic: basic, removeExtras: removeExtras, credentials: credentials,
+                      basic: basic, extensions: options, credentials: credentials,
                       device: deviceID.isEmpty ? nil : deviceID, preserveOriginal: useOriginal)
         busy = true
         logs = []
@@ -288,6 +316,10 @@ final class Model {
                 await MainActor.run {
                     self.busy = false
                     self.failure = error.localizedDescription
+                    if let review = error as? ExtensionReview {
+                        self.components = review.items
+                        self.showExtensions = true
+                    }
                 }
             }
         }

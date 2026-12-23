@@ -41,8 +41,17 @@ int extract_payload(const char *archive_path, const char *directory, int info_on
         if (strncmp(name, "Payload/", 8)) continue;
         if (info_only) {
             const char *slash = strchr(name + 8, '/');
-            if (!slash || slash - name < 13 || strncmp(slash - 4, ".app", 4) ||
-                strcmp(slash, "/Info.plist")) continue;
+            if (!slash || slash - name < 13 || strncmp(slash - 4, ".app", 4)) continue;
+            if (strcmp(slash, "/Info.plist")) {
+                // Preview only immediate child bundle metadata. Full extraction
+                // still performs its own path, link and size checks at sign time.
+                const char *container = slash + 1;
+                if (strncmp(container, "PlugIns/", 8) && strncmp(container, "Extensions/", 11) &&
+                    strncmp(container, "Watch/", 6) && strncmp(container, "AppClips/", 9)) continue;
+                const char *child = strchr(container, '/') + 1;
+                const char *tail = strchr(child, '/');
+                if (!tail || strcmp(tail, "/Info.plist")) continue;
+            }
         }
         mode_t type = archive_entry_filetype(entry);
         status = 2;

@@ -16,6 +16,16 @@
 4. 连接并信任开发设备后点「刷新」。选择设备会检查其 UDID。选「只导出，不核对设备」不会改变描述文件许可的安装范围。
 5. 点「开始签名」导出 IPA。也可以按下方步骤自动安装。
 
+### 扩展签名与逐项移除
+
+1. 添加 IPA 后，轻签自动识别 `PlugIns` 和 `Extensions` 下的 iOS `.appex`。在左侧「扩展及附属应用」点「管理」，可查看名称、类型、路径、原始 Bundle ID 和修改后的目标 ID。默认保留全部项目。
+2. 可以在管理窗口点「添加描述文件…」或拖入多个 `.mobileprovision`。扩展的描述文件与主应用分开选择。也可以把它们放在主描述文件、P12 或 IPA 同一目录下。签名时还会检查主描述文件、Xcode 本机描述文件目录及各扩展自带的描述文件。
+3. 点击「开始签名」或「签名并安装」。轻签优先尝试与扩展 ID 精确匹配的文件，再尝试适用的通配符文件，核对开发团队、实际签名证书、有效期、设备和权限。证书签名和 Apple ID 签名均可使用已有的扩展描述文件。Apple ID 模式只通过 Xcode 申请主应用签名，不会为扩展自动注册新 ID。
+4. 遇到签不了的项目，轻签会暂停导出和安装，打开管理窗口列出原因。可补充文件并点「完成」，或仅勾选要放弃的项目并点「确认移除」。回到主窗口再次签名。点「取消」可放弃当前窗口里的修改，重新选择 IPA 会清空移除选择和额外添加的描述文件。
+5. 导出后可在「管理」中查看各扩展实际使用的描述文件。移除只影响导出副本，对应功能会丢失。
+
+主应用 ID 从 `com.example.app` 改为 `com.example.demo` 时，扩展 `com.example.app.widget` 会跟随改为 `com.example.demo.widget`。若原始扩展 ID 缺少正确的主应用前缀，轻签会提示处理。共享 App Groups 等能力需主应用和扩展的描述文件分别授权，轻签不会改写共享组名称。「仅保留基础权限」也会作用于扩展，可能导致功能不可用。
+
 ### 签名后自动安装
 
 1. 连接并解锁 iPhone 或 iPad，信任这台 Mac，在轻签中点「刷新」并核对目标设备。证书签名和 Apple ID 签名均支持此选项。
@@ -55,13 +65,13 @@
 - `Sources/SignCore/Certificate.swift` 用系统工具解码描述文件，检查 iOS 平台、有效期、Bundle ID、设备和可用签名身份。P12 通过 Security.framework 导入随机密码保护的临时文件钥匙串。在签名期间将其追加到用户钥匙串搜索列表以供 codesign 查找，保留原默认钥匙串。签名完成或抛出错误时，删除临时钥匙串及其搜索列表条目。P12 密码不会写进命令行参数或偏好设置。为配合系统 codesign 的钥匙串选择功能，构建时会看到旧版文件钥匙串 API 的弃用警告。
 - `Sources/SignCore/Xcode.swift` 创建只包含本工具生成的最小 C 程序的临时 Xcode 工程，使用 `xcodebuild -allowProvisioningUpdates -allowProvisioningDeviceRegistration` 申请开发签名。从临时应用中提取描述文件及实际签名证书指纹，交给同一套重签流程。Xcode 自己管理的账号、证书和注册记录会保留。
 - `Sources/SafeZip` 通过 macOS libarchive 只提取 Payload，拒绝链接、路径穿越和重复文件，限制 8 GiB 解压量、12 万个条目。输出只包含重签后的 Payload。
-- `Sources/SignCore/Signer.swift` 检查主程序，更新 Info.plist 和嵌入的描述文件。根据原签名和新描述文件计算允许使用的权限，从深到浅签署 framework、dylib 和主应用。最后用 `codesign --verify --deep --strict` 检查签名，比对权限和证书指纹，再打包并检查 ZIP 完整性。描述文件和应用权限的关系参见 [Apple TN3125](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。
+- `Sources/SignCore/Signer.swift` 检查主程序，更新 Info.plist 和嵌入的描述文件。根据原签名和新描述文件计算允许使用的权限，结合 `Sources/SignCore/Extensions.swift` 从深到浅签署 framework、dylib、扩展和主应用，签署主应用时跳过已验签的扩展目录。最后用 `codesign --verify --deep --strict` 检查签名，比对权限和证书指纹，再打包并检查 ZIP 完整性。描述文件和应用权限的关系参见 [Apple TN3125](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。
 
 ## 支持范围与常见问题
 
 - 一次处理一个 IPA，要求 Payload 下只有一个主应用。不能直接处理受加密保护的 App Store 安装包。没有解密功能。
 - 默认拒绝缺少授权的权限，不会自动把描述文件授予的所有能力写进应用。选择「仅保留基础权限」会舍弃推送、应用组、iCloud 等额外权限，可能导致功能不可用。Xcode 临时项目只申请基础开发签名，复杂能力应使用配置好的独立描述文件。
-- 暂不支持给每个扩展分别配备描述文件。遇到 PlugIns、Watch、AppClips 或 Extensions 时默认停止。只有明确勾选「移除扩展及附属应用」才从工作副本删除这些目录，会失去对应功能。
+- Apple Watch、App Clip 和独立 XPC 附属包暂不支持签名。在支持识别的目录中可逐项选择移除，移除附属应用会同时移除其内部组件。遇到其他未识别的嵌套可执行包时，轻签会停止签名。
 - 发现证书不受信任时，请检查证书有效期、私钥和 Apple WWDR 中间证书。不要自行将来源不明的证书设为信任。
 - 本机签名校验不能确认设备最终安装和运行，也不检查线上吊销状态。开发包不用于提交 App Store。
 
@@ -77,4 +87,4 @@ open dist/轻签.app
 
 不需要额外的 Swift 包或 Homebrew 依赖。桌面应用使用本地临时签名，没有经过 Developer ID 公证。
 
-测试会构建离线 iOS 样例，执行本地临时签名、重复签名、动态库签名、中文资源打包、解包后验签和同名输出保护。还会用自建 P12 在独立测试中签署 iOS 程序、比对重新解包后的签名证书，验证成功和失败时搜索列表的恢复、钥匙串隔离、密码错误、身份不匹配和不受信任的证书，以及权限、设备、日期和恶意链接检查。测试不调用 Apple 在线签发服务，不使用个人私钥，也不会安装到真机。
+测试会构建离线 iOS 样例，执行本地临时签名、重复签名、动态库签名、中文资源打包、解包后验签和同名输出保护。还会用自建 P12 在独立测试中签署 iOS 程序、比对重新解包后的签名证书，验证成功和失败时搜索列表的恢复、钥匙串隔离、密码错误、身份不匹配和不受信任的证书，以及权限、设备、日期和恶意链接检查。扩展测试覆盖多扩展签名、描述文件自动匹配、目标 ID 改写、签名失败后逐项移除及原始 IPA 保护。测试不调用 Apple 在线签发服务，不使用个人私钥，也不会安装到真机。
